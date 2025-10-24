@@ -4,151 +4,331 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Pydantic AI Research Agent — paste a URL or text</title>
+  <title>Pydantic AI Research Agent</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
-  <main class="container">
-    <h1>Pydantic AI Research Agent</h1>
+  <div class="container">
+    <header class="header">
+      <div class="logo">Pydantic AI Research Agent</div>
+      <div class="sub">Upload a document or paste a URL / text — then ask.</div>
+    </header>
 
-    <form id="read-form" method="post" action="/read" class="card">
-      <label for="url">Document URL (http, https, file) — leave blank to use text below:</label>
-      <input id="url" name="url" placeholder="https://example.com/article" autocomplete="off" />
+    <main class="main-grid">
+      <!-- LEFT PANEL -->
+      <aside class="left-card">
+        <div class="card upload-card">
+          <label class="upload-label" id="drop-area" aria-live="polite">
+            <input id="file-input" type="file" accept=".pdf,.txt,.docx" hidden />
+            <div class="upload-inner">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <div class="upload-text">Drop file here<br/><span class="muted">or click to upload (PDF, TXT, DOCX)</span></div>
+            </div>
+          </label>
 
-      <label for="raw_text">Or paste raw text here (preferred if you have it):</label>
-      <textarea id="raw_text" name="raw_text" placeholder="Paste text here..." rows="8"></textarea>
+          <div class="or-row">
+            <input id="url-input" class="url-input" placeholder="Or paste a public URL (https://...)" />
+          </div>
 
-      <div class="row">
-        <label for="sentences">Summary sentences</label>
-        <input id="sentences" name="sentences" type="number" min="1" max="8" value="3" />
-        <button id="submit-btn" type="submit">Read (server)</button>
-        <button id="fetch-btn" type="button">Read (AJAX)</button>
-      </div>
-      <p class="note">If both URL and text are provided, the pasted text will be used. Short text will trigger an automatic context lookup (SerpAPI) if configured.</p>
-    </form>
+          <div class="actions">
+            <button id="submit-btn" class="btn primary">Submit</button>
+            <button id="clear-btn" class="btn ghost">Clear</button>
+          </div>
 
-    {% if error %}
-      <div class="card" style="background:#3b1f1f;color:#ffdede"><strong>Error:</strong> {{ error }}</div>
-    {% endif %}
+          <div class="progress-wrap" aria-hidden="true">
+            <div id="upload-progress" class="progress-bar"><div id="upload-fill" class="progress-fill" style="width:0%"></div></div>
+            <div id="upload-text" class="progress-text muted">No upload</div>
+          </div>
 
-    {% if warning %}
-      <div class="card" style="background:#2f2a1b;color:#ffe6a7"><strong>Note:</strong> {{ warning }}</div>
-    {% endif %}
+          <div class="status">
+            <div class="status-title">Status</div>
+            <textarea id="status-box" readonly rows="3" placeholder="Idle"></textarea>
+          </div>
+        </div>
+      </aside>
 
-    <section id="result-area"></section>
+      <!-- RIGHT PANEL -->
+      <section class="right-card">
+        <div class="card conversation-card">
+          <div class="conv-title">Conversation</div>
+          <div id="conversation" class="conversation" aria-live="polite" role="log"></div>
 
-    {% if result %}
-      <script>window.__SERVER_RESULT = {{ result | tojson }};</script>
-    {% endif %}
-  </main>
+          <div class="ask-row">
+            <textarea id="question" class="question" rows="2" placeholder="Ask questions about the uploaded document..."></textarea>
+            <button id="send-btn" class="btn send-full">Send</button>
+          </div>
+        </div>
+      </section>
+    </main>
 
-  <script>
-  async function renderResult(data) {
-    const area = document.getElementById('result-area');
-    area.innerHTML = '';
-    if (!data) return;
-    const meta = data.meta || {};
-    const container = document.createElement('div');
-    container.className = 'card result';
+    <footer class="footer">
+      <div class="copyright">OneRiki • Research Agent</div>
+    </footer>
+  </div>
 
-    if (data.note) {
-      const noteDiv = document.createElement('div');
-      noteDiv.className = 'card';
-      noteDiv.style.background = '#2f2a1b';
-      noteDiv.style.color = '#ffe6a7';
-      noteDiv.innerHTML = `<strong>Note:</strong> ${data.note}`;
-      container.appendChild(noteDiv);
-    }
+<script>
+/* Enhanced client:
+ - Upload progress (XMLHttpRequest) with progress bar.
+ - Typing / spinner animation for assistant while awaiting response.
+ - Smooth reveal (typewriter) of returned summary (by sentence).
+ - Graceful error handling.
+*/
 
-    const title = document.createElement('h2');
-    title.textContent = meta.title || '(no title)';
-    container.appendChild(title);
+const dropArea = document.getElementById('drop-area');
+const fileInput = document.getElementById('file-input');
+const urlInput = document.getElementById('url-input');
+const submitBtn = document.getElementById('submit-btn');
+const clearBtn = document.getElementById('clear-btn');
+const statusBox = document.getElementById('status-box');
+const conversation = document.getElementById('conversation');
+const question = document.getElementById('question');
+const sendBtn = document.getElementById('send-btn');
+const uploadFill = document.getElementById('upload-fill');
+const uploadText = document.getElementById('upload-text');
+const progressWrap = document.querySelector('.progress-wrap');
 
-    const metaP = document.createElement('p');
-    metaP.className = 'meta';
-    metaP.textContent = `Type: ${meta.content_type || 'unknown'} — Length: ${meta.length || 0} chars`;
-    container.appendChild(metaP);
+let currentFile = null;
+let lastResponseAbortController = null;
 
-    const summaryHeader = document.createElement('h3');
-    summaryHeader.textContent = 'Summary';
-    container.appendChild(summaryHeader);
+function setStatus(text){
+  statusBox.value = text || '';
+}
+function setUploadProgress(pct, text){
+  progressWrap.style.display = pct > 0 ? 'block' : 'none';
+  uploadFill.style.width = (pct||0) + '%';
+  uploadText.textContent = text || (pct ? `${pct}%` : 'No upload');
+}
 
-    const summary = document.createElement('p');
-    summary.className = 'summary';
-    summary.textContent = data.summary || '(no summary)';
-    container.appendChild(summary);
+/* Append user bubble */
+function appendUserBubble(text){
+  const el = document.createElement('div');
+  el.className = 'bubble user';
+  el.textContent = text;
+  conversation.appendChild(el);
+  conversation.scrollTop = conversation.scrollHeight;
+}
 
-    if (data.key_sentences && data.key_sentences.length) {
-      const kHeader = document.createElement('h4'); kHeader.textContent = 'Key sentences';
-      container.appendChild(kHeader);
-      const ol = document.createElement('ol');
-      for (const s of data.key_sentences) {
-        const li = document.createElement('li');
-        li.textContent = s;
-        ol.appendChild(li);
-      }
-      container.appendChild(ol);
-    }
+/* Append assistant placeholder with typing animation */
+function appendAssistantPlaceholder(){
+  const wrapper = document.createElement('div');
+  wrapper.className = 'assistant-block';
 
-    const excerptHeader = document.createElement('h4'); excerptHeader.textContent = 'Excerpt (truncated)';
-    container.appendChild(excerptHeader);
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble assistant';
+  bubble.innerHTML = `<div class="typing"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>`;
+  wrapper.appendChild(bubble);
+  conversation.appendChild(wrapper);
+  conversation.scrollTop = conversation.scrollHeight;
+  return wrapper;
+}
 
-    const pre = document.createElement('pre');
-    pre.textContent = data.text_excerpt || '';
-    pre.className = 'excerpt';
-    container.appendChild(pre);
+/* Replace placeholder with result and reveal text by sentence */
+async function replacePlaceholderWithResult(wrapper, result){
+  const bubble = wrapper.querySelector('.bubble.assistant');
+  bubble.innerHTML = ''; // clear typing
 
-    if (meta.url) {
-      const link = document.createElement('p');
-      link.innerHTML = `Source: <a href="${meta.url}" target="_blank" rel="noopener noreferrer">${meta.url}</a>`;
-      container.appendChild(link);
-    }
+  const textArea = document.createElement('div');
+  textArea.className = 'summary-area';
+  bubble.appendChild(textArea);
 
-    area.appendChild(container);
-    container.scrollIntoView({ behavior: 'smooth' });
+  const summary = result.summary || '(no summary)';
+  // reveal by sentences
+  const sentences = summary.match(/[^.!?]+[.!?]?/g) || [summary];
+  for (let i=0;i<sentences.length;i++){
+    const s = sentences[i].trim();
+    if (!s) continue;
+    const span = document.createElement('span');
+    span.className = 'reveal-sentence';
+    textArea.appendChild(span);
+    await revealChars(s, span);
+    span.textContent = span.textContent + (/[.!?]$/.test(s) ? ' ' : '. ');
+    conversation.scrollTop = conversation.scrollHeight;
+    await delay(140);
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
-    const ajaxBtn = document.getElementById('fetch-btn');
-    const form = document.getElementById('read-form');
-    const urlInput = document.getElementById('url');
-    const rawInput = document.getElementById('raw_text');
-    const sentencesInput = document.getElementById('sentences');
+  // append key sentences, excerpt, source, note
+  if (result.key_sentences && result.key_sentences.length){
+    const ks = document.createElement('div');
+    ks.className = 'key-sentences';
+    ks.innerHTML = '<strong>Key sentences</strong><ol>' + result.key_sentences.slice(0,6).map(s => `<li>${escapeHtml(s)}</li>`).join('') + '</ol>';
+    wrapper.appendChild(ks);
+  }
+  if (result.text_excerpt){
+    const ex = document.createElement('pre');
+    ex.className = 'excerpt';
+    ex.textContent = result.text_excerpt.slice(0,2000);
+    wrapper.appendChild(ex);
+  }
+  if (result.meta && result.meta.url){
+    const src = document.createElement('div');
+    src.className = 'source';
+    src.innerHTML = `Source: <a href="${result.meta.url}" target="_blank" rel="noopener">${result.meta.url}</a>`;
+    wrapper.appendChild(src);
+  }
+  if (result.note){
+    const note = document.createElement('div');
+    note.className = 'note';
+    note.textContent = result.note;
+    wrapper.appendChild(note);
+  }
 
-    if (window.__SERVER_RESULT) {
-      renderResult(window.__SERVER_RESULT);
+  conversation.scrollTop = conversation.scrollHeight;
+}
+
+/* Typewriter (char reveal) */
+function revealChars(text, el, delayMs=8){
+  return new Promise((resolve)=> {
+    let i=0;
+    function step(){
+      if (i < text.length){
+        el.textContent += text[i++];
+        conversation.scrollTop = conversation.scrollHeight;
+        setTimeout(step, delayMs);
+      } else {
+        resolve();
+      }
+    }
+    step();
+  });
+}
+function delay(ms){ return new Promise(r=>setTimeout(r, ms)); }
+function escapeHtml(s){ return (s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* Drag & drop & file select */
+;['dragenter','dragover'].forEach(evt => dropArea.addEventListener(evt, (e)=>{ e.preventDefault(); dropArea.classList.add('drag'); }));
+;['dragleave','drop'].forEach(evt => dropArea.addEventListener(evt, (e)=>{ e.preventDefault(); dropArea.classList.remove('drag'); }));
+dropArea.addEventListener('drop', (e) => {
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) { currentFile = f; setStatus(`Selected file: ${f.name}`); setUploadProgress(0, 'Ready to upload'); }
+});
+dropArea.addEventListener('click', ()=> fileInput.click());
+fileInput.addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f) { currentFile = f; setStatus(`Selected file: ${f.name}`); setUploadProgress(0, 'Ready to upload'); }
+});
+
+/* Clear */
+clearBtn.addEventListener('click', () => {
+  currentFile = null;
+  fileInput.value = '';
+  urlInput.value = '';
+  question.value = '';
+  conversation.innerHTML = '';
+  setStatus('Cleared.');
+  setUploadProgress(0,'No upload');
+});
+
+/* Submit file or url for processing with upload progress and typing animation */
+submitBtn.addEventListener('click', async () => {
+  if (!currentFile && !urlInput.value.trim()){
+    setStatus('No file or URL provided.');
+    return;
+  }
+  setStatus('Uploading / processing...');
+  setUploadProgress(0,'Starting...');
+
+  // Show assistant placeholder typing animation
+  const placeholder = appendAssistantPlaceholder();
+
+  try {
+    let responseJson = null;
+
+    if (currentFile) {
+      // Use XMLHttpRequest to show upload progress
+      responseJson = await uploadFileWithProgress(currentFile, { sentences: 3 });
+    } else {
+      // JSON post (url)
+      const body = { url: urlInput.value.trim(), sentences: 3 };
+      const r = await fetch('/api/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(`Server ${r.status}: ${r.statusText}`);
+      responseJson = await r.json();
     }
 
-    ajaxBtn.addEventListener('click', async function () {
-      const url = urlInput.value.trim();
-      const text = rawInput.value.trim();
-      const sentences = Math.max(1, parseInt(sentencesInput.value || '3'));
-      if (!url && !text) return alert('Please provide a URL or paste text.');
-      ajaxBtn.disabled = true;
-      ajaxBtn.textContent = 'Reading...';
-      try {
-        const body = text ? { text: text, sentences } : { url: url, sentences };
-        const resp = await fetch('/api/read', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-        if (!resp.ok) {
-          let msg = resp.statusText;
-          try { const err = await resp.json(); msg = err.detail || msg; } catch {}
-          alert('Error: ' + msg);
-          return;
-        }
-        const data = await resp.json();
-        renderResult(data);
-      } catch (err) {
-        alert('Fetch failed: ' + err);
-      } finally {
-        ajaxBtn.disabled = false;
-        ajaxBtn.textContent = 'Read (AJAX)';
+    setStatus('Processed ✓');
+    setUploadProgress(100, 'Done');
+    await replacePlaceholderWithResult(placeholder, responseJson);
+  } catch (err) {
+    console.error(err);
+    setStatus('Error: ' + (err.message || err));
+    // show error in placeholder
+    placeholder.querySelector('.bubble.assistant').innerHTML = `<div class="bubble-error">Error: ${escapeHtml(err.message || String(err))}</div>`;
+  } finally {
+    // keep upload bar visible briefly and then hide
+    setTimeout(()=> setUploadProgress(0, 'No upload'), 1400);
+  }
+});
+
+/* Upload helper using XMLHttpRequest to display progress */
+function uploadFileWithProgress(file, extraFields = {}){
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/read', true);
+
+    xhr.upload.addEventListener('progress', (evt) => {
+      if (evt.lengthComputable) {
+        const pct = Math.round((evt.loaded / evt.total) * 100);
+        setUploadProgress(pct, `Uploading… ${pct}%`);
       }
     });
+
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState === 4) {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            const json = JSON.parse(xhr.responseText);
+            resolve(json);
+          } catch(e){
+            reject(new Error('Invalid JSON response from server'));
+          }
+        } else {
+          reject(new Error(`Upload failed: ${xhr.status} ${xhr.statusText}`));
+        }
+      }
+    };
+
+    xhr.onerror = function() {
+      reject(new Error('Network error during upload'));
+    };
+
+    const fd = new FormData();
+    fd.append('file', file);
+    for (const k in extraFields) {
+      fd.append(k, extraFields[k]);
+    }
+    xhr.send(fd);
   });
-  </script>
+}
+
+/* Ask question about current content */
+sendBtn.addEventListener('click', async () => {
+  const q = question.value.trim();
+  if (!q) { setStatus('Please type a question.'); return; }
+  appendUserBubble(q);
+  setStatus('Running question...');
+  const placeholder = appendAssistantPlaceholder();
+  try {
+    const payload = { text: q, sentences: 3 };
+    const r = await fetch('/api/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!r.ok) throw new Error(`Server ${r.status}: ${r.statusText}`);
+    const res = await r.json();
+    setStatus('Answer received');
+    await replacePlaceholderWithResult(placeholder, res);
+    question.value = '';
+  } catch (err) {
+    console.error(err);
+    setStatus('Error: ' + (err.message || err));
+    placeholder.querySelector('.bubble.assistant').innerHTML = `<div class="bubble-error">Error: ${escapeHtml(err.message || String(err))}</div>`;
+  }
+});
+
+/* Enter key in question area sends (Shift+Enter for newline) */
+question.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendBtn.click();
+  }
+});
+
+</script>
 </body>
 </html>

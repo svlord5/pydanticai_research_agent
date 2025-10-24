@@ -2,7 +2,7 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import asyncio
-from agent_app import agent, run_query
+from agent_app import agent, run_query # type: ignore
 from dotenv import load_dotenv
 
 load_dotenv()

@@ -1,10 +1,10 @@
 # tools/doc_reader.py
 import requests
-from readability import Document
-from bs4 import BeautifulSoup
-import fitz  # PyMuPDF
+from readability import Document # type: ignore
+from bs4 import BeautifulSoup # type: ignore
+import fitz  # PyMuPDF # type: ignore
 import io
-from docx import Document as DocxDocument
+from docx import Document as DocxDocument # type: ignore
 from urllib.parse import urlparse
 
 USER_AGENT = "Mozilla/5.0 (compatible; DocReader/1.0; +https://example.com)"

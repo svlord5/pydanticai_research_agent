@@ -114,7 +114,7 @@ def openai_abstractive(text: str, max_tokens: int = 256) -> Optional[str]:
         prompt = f"Summarize the following text in 3 sentences or fewer:\n\n{text}"
         # Use completions or ChatCompletion depending on installed openai; try ChatCompletion first
         try:
-            resp = openai.ChatCompletion.create(
+            resp = openai.ChatCompletion.create( # type: ignore
                 model=os.getenv("OPENAI_MODEL", "gpt-3.5-turbo"),
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=max_tokens,
@@ -125,7 +125,7 @@ def openai_abstractive(text: str, max_tokens: int = 256) -> Optional[str]:
                 return choices[0]["message"]["content"].strip()
         except Exception:
             # fallback to older completions API
-            resp = openai.Completion.create(model="text-davinci-003", prompt=prompt, max_tokens=max_tokens, temperature=0.2)
+            resp = openai.Completion.create(model="text-davinci-003", prompt=prompt, max_tokens=max_tokens, temperature=0.2) # type: ignore
             return resp["choices"][0]["text"].strip()
     except Exception:
         return None

@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Auto-download NLTK tokenizers if needed
-import nltk
+import nltk # type: ignore
 def _ensure_nltk_data():
     needed = ["punkt", "punkt_tab"]
     for pkg in needed:

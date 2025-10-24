@@ -1,17 +1,3 @@
-# agent_app.py
-"""
-Lightweight Research Agent using only web_search (no OpenAI).
-Produces a ResearchResult (pydantic) built from top web search results.
-
-Usage:
-    python agent_app.py
-or import run_query(query) from other code.
-
-Requires:
-    - tools/web_search.py implementing web_search(query, num_results=5)
-    - agent_models.py defining ResearchResult and Source
-    - SERPAPI_API_KEY in environment or .env (python-dotenv will load it)
-"""
 import os
 import asyncio
 from dotenv import load_dotenv
@@ -81,7 +67,7 @@ def convert_to_sources(results: List[Dict]) -> List[Source]:
             s = Source(
                 title=(r.get("title") or "")[:240],
                 snippet=(r.get("snippet") or "")[:2000],
-                url=r.get("link") or r.get("source") or ""
+                url=r.get("link") or r.get("source") or "" # type: ignore
             )
             srcs.append(s)
         except Exception:

@@ -13,8 +13,8 @@ import math
 
 # NLTK tokenizers are required (punkt/punkt_tab)
 try:
-    import nltk
-    from nltk.tokenize import sent_tokenize
+    import  nltk # type: ignore
+    from nltk.tokenize import sent_tokenize # type: ignore
 except Exception as e:
     raise RuntimeError(
         "NLTK required. Run: python -c \"import nltk; nltk.download('punkt'); nltk.download('punkt_tab')\""
