@@ -1,0 +1,154 @@
+<!-- templates/index.html -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Pydantic AI Research Agent — paste a URL or text</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <main class="container">
+    <h1>Pydantic AI Research Agent</h1>
+
+    <form id="read-form" method="post" action="/read" class="card">
+      <label for="url">Document URL (http, https, file) — leave blank to use text below:</label>
+      <input id="url" name="url" placeholder="https://example.com/article" autocomplete="off" />
+
+      <label for="raw_text">Or paste raw text here (preferred if you have it):</label>
+      <textarea id="raw_text" name="raw_text" placeholder="Paste text here..." rows="8"></textarea>
+
+      <div class="row">
+        <label for="sentences">Summary sentences</label>
+        <input id="sentences" name="sentences" type="number" min="1" max="8" value="3" />
+        <button id="submit-btn" type="submit">Read (server)</button>
+        <button id="fetch-btn" type="button">Read (AJAX)</button>
+      </div>
+      <p class="note">If both URL and text are provided, the pasted text will be used. Short text will trigger an automatic context lookup (SerpAPI) if configured.</p>
+    </form>
+
+    {% if error %}
+      <div class="card" style="background:#3b1f1f;color:#ffdede"><strong>Error:</strong> {{ error }}</div>
+    {% endif %}
+
+    {% if warning %}
+      <div class="card" style="background:#2f2a1b;color:#ffe6a7"><strong>Note:</strong> {{ warning }}</div>
+    {% endif %}
+
+    <section id="result-area"></section>
+
+    {% if result %}
+      <script>window.__SERVER_RESULT = {{ result | tojson }};</script>
+    {% endif %}
+  </main>
+
+  <script>
+  async function renderResult(data) {
+    const area = document.getElementById('result-area');
+    area.innerHTML = '';
+    if (!data) return;
+    const meta = data.meta || {};
+    const container = document.createElement('div');
+    container.className = 'card result';
+
+    if (data.note) {
+      const noteDiv = document.createElement('div');
+      noteDiv.className = 'card';
+      noteDiv.style.background = '#2f2a1b';
+      noteDiv.style.color = '#ffe6a7';
+      noteDiv.innerHTML = `<strong>Note:</strong> ${data.note}`;
+      container.appendChild(noteDiv);
+    }
+
+    const title = document.createElement('h2');
+    title.textContent = meta.title || '(no title)';
+    container.appendChild(title);
+
+    const metaP = document.createElement('p');
+    metaP.className = 'meta';
+    metaP.textContent = `Type: ${meta.content_type || 'unknown'} — Length: ${meta.length || 0} chars`;
+    container.appendChild(metaP);
+
+    const summaryHeader = document.createElement('h3');
+    summaryHeader.textContent = 'Summary';
+    container.appendChild(summaryHeader);
+
+    const summary = document.createElement('p');
+    summary.className = 'summary';
+    summary.textContent = data.summary || '(no summary)';
+    container.appendChild(summary);
+
+    if (data.key_sentences && data.key_sentences.length) {
+      const kHeader = document.createElement('h4'); kHeader.textContent = 'Key sentences';
+      container.appendChild(kHeader);
+      const ol = document.createElement('ol');
+      for (const s of data.key_sentences) {
+        const li = document.createElement('li');
+        li.textContent = s;
+        ol.appendChild(li);
+      }
+      container.appendChild(ol);
+    }
+
+    const excerptHeader = document.createElement('h4'); excerptHeader.textContent = 'Excerpt (truncated)';
+    container.appendChild(excerptHeader);
+
+    const pre = document.createElement('pre');
+    pre.textContent = data.text_excerpt || '';
+    pre.className = 'excerpt';
+    container.appendChild(pre);
+
+    if (meta.url) {
+      const link = document.createElement('p');
+      link.innerHTML = `Source: <a href="${meta.url}" target="_blank" rel="noopener noreferrer">${meta.url}</a>`;
+      container.appendChild(link);
+    }
+
+    area.appendChild(container);
+    container.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    const ajaxBtn = document.getElementById('fetch-btn');
+    const form = document.getElementById('read-form');
+    const urlInput = document.getElementById('url');
+    const rawInput = document.getElementById('raw_text');
+    const sentencesInput = document.getElementById('sentences');
+
+    if (window.__SERVER_RESULT) {
+      renderResult(window.__SERVER_RESULT);
+    }
+
+    ajaxBtn.addEventListener('click', async function () {
+      const url = urlInput.value.trim();
+      const text = rawInput.value.trim();
+      const sentences = Math.max(1, parseInt(sentencesInput.value || '3'));
+      if (!url && !text) return alert('Please provide a URL or paste text.');
+      ajaxBtn.disabled = true;
+      ajaxBtn.textContent = 'Reading...';
+      try {
+        const body = text ? { text: text, sentences } : { url: url, sentences };
+        const resp = await fetch('/api/read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok) {
+          let msg = resp.statusText;
+          try { const err = await resp.json(); msg = err.detail || msg; } catch {}
+          alert('Error: ' + msg);
+          return;
+        }
+        const data = await resp.json();
+        renderResult(data);
+      } catch (err) {
+        alert('Fetch failed: ' + err);
+      } finally {
+        ajaxBtn.disabled = false;
+        ajaxBtn.textContent = 'Read (AJAX)';
+      }
+    });
+  });
+  </script>
+</body>
+</html>
